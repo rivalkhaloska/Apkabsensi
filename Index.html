@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Absensi Taekwondo</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #141a33; color: #fff; text-align: center; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; }
+  #kamera { width: 100%; border-radius: 20px; overflow: hidden; background: #000; }
+  #status { margin-top: 14px; padding: 18px; border-radius: 16px; background: #ffffff18; font-size: 20px; font-weight: 700; }
+  #status.ok { background: #059669; }
+  #status.gagal { background: #dc2626; }
+  input, button { font: inherit; font-size: 18px; width: 100%; padding: 14px; border: 0; border-radius: 14px; margin-top: 10px; text-align: center; }
+  button { background: linear-gradient(135deg, #e11d48, #f97316); color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🥋 Scan Absensi Taekwondo</h1>
+  <form id="login" hidden>
+    <input id="pin" type="password" inputmode="numeric" placeholder="PIN pelatih" required>
+    <button>Masuk</button>
+  </form>
+  <div id="area" hidden>
+    <div id="kamera"></div>
+    <button id="ulang" hidden>Nyalakan kamera</button>
+  </div>
+  <div id="status">Menyiapkan...</div>
+</main>
+<script>
+// GANTI dengan URL web app Apps Script Anda (berakhiran /exec)
+var URL_APPS_SCRIPT = 'https://script.google.com/macros/s/AKfycbzJQ_0dKnL4-8ySRZVyTI7zBiilzwj-3Z6eN37dsAWlZwoENmuvakBMkB1tSY5DM7uhXA/exec';
+
+var kamera = null, sibuk = false, terakhir = '', waktuTerakhir = 0;
+function $(id) { return document.getElementById(id); }
+function status(t, jenis) { $('status').textContent = t; $('status').className = jenis || ''; }
+function simpan(t) { try { t ? localStorage.setItem('tkdToken', t) : localStorage.removeItem('tkdToken'); } catch (e) {} }
+function ambil() { try { return localStorage.getItem('tkdToken') || ''; } catch (e) { return ''; } }
+var token = ambil();
+
+function kirim(data) {
+  // Tanpa header khusus, supaya diterima oleh Apps Script
+  return fetch(URL_APPS_SCRIPT, { method: 'POST', body: JSON.stringify(data) }).then(function (r) { return r.json(); });
+}
+
+function tampilLogin(pesan) {
+  token = ''; simpan('');
+  if (kamera && kamera.isScanning) kamera.stop();
+  $('area').hidden = true; $('login').hidden = false;
+  status(pesan || 'Masukkan PIN untuk mulai');
+}
+
+function mulaiKamera() {
+  $('login').hidden = true; $('area').hidden = false; $('ulang').hidden = true;
+  if (!window.Html5Qrcode) return status('Pembaca kode gagal dimuat. Periksa internet.', 'gagal');
+  kamera = kamera || new Html5Qrcode('kamera');
+  if (kamera.isScanning) return;
+  status('Arahkan kamera ke kartu siswa');
+  kamera.start({ facingMode: 'environment' }, { fps: 10, qrbox: function (w, h) { var s = Math.floor(Math.min(w, h) * 0.8); return { width: s, height: s }; } }, terbaca)
+    .catch(function () { $('ulang').hidden = false; status('Kamera tidak bisa dibuka. Izinkan akses kamera di browser.', 'gagal'); });
+}
+
+function terbaca(kode) {
+  var kini = Date.now();
+  if (sibuk || (kode === terakhir && kini - waktuTerakhir < 5000)) return;
+  sibuk = true; terakhir = kode; waktuTerakhir = kini;
+  status('Mencatat ' + kode + '...');
+  kirim({ aksi: 'absen', token: token, kode: kode }).then(function (r) {
+    if (r.sesiHabis) { terakhir = ''; return tampilLogin('Sesi habis, masukkan PIN lagi'); }
+    status(r.pesan, r.ok ? 'ok' : 'gagal');
+    if (navigator.vibrate) navigator.vibrate(r.ok ? 150 : [100, 80, 100]);
+  }).catch(function () {
+    terakhir = '';
+    status('Gagal terhubung. Periksa internet lalu scan ulang.', 'gagal');
+  }).then(function () { sibuk = false; });
+}
+
+$('login').onsubmit = function (e) {
+  e.preventDefault();
+  status('Memeriksa PIN...');
+  kirim({ aksi: 'login', pin: $('pin').value }).then(function (r) {
+    if (!r.ok) return status(r.pesan, 'gagal');
+    token = r.token; simpan(token); $('pin').value = '';
+    mulaiKamera();
+  }).catch(function () { status('Gagal terhubung. Periksa URL /exec dan akses "Siapa saja".', 'gagal'); });
+};
+$('ulang').onclick = mulaiKamera;
+
+if (URL_APPS_SCRIPT.indexOf('https://script.google.com/') !== 0) status('URL Apps Script belum diisi di file scanner ini.', 'gagal');
+else if (token) mulaiKamera();
+else tampilLogin();
+</script>
+</body>
+</html>
